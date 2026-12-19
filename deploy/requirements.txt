@@ -1,0 +1,6 @@
+# Dependencies of the deployed service only (no PyTorch: the model runs as a compressed ONNX file).
+fastapi
+numpy
+onnxruntime
+tokenizers
+vercel

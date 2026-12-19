@@ -1,0 +1,9 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "functions": {
+    "app.py": {
+      "maxDuration": 30,
+      "excludeFiles": "{loadtest/**,design/**,*.md,export_onnx.py,build_fallback.py}"
+    }
+  }
+}

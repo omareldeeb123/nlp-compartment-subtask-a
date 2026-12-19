@@ -1,5 +1,4 @@
 data/*.zip
-# the cloud service is added when it is finished
 __pycache__/
 *.pyc
 .venv/
@@ -10,3 +9,5 @@ submission/
 # local smoke-test outputs and OS files
 results/smoke_*
 .DS_Store
+# local secrets of the deployed service
+deploy/.env.local

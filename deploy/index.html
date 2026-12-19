@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LiteralLens: is this compound used literally?</title>
+<style>
+  body { font-family: system-ui, sans-serif; max-width: 720px; margin: 2rem auto; padding: 0 1rem; color: #12343b; }
+  h1 { font-size: 1.5rem; margin-bottom: .2rem; }
+  p.lead { color: #4a636a; margin-top: 0; }
+  label { display: block; font-weight: 600; margin: 1rem 0 .3rem; }
+  input, textarea { width: 100%; box-sizing: border-box; padding: .6rem; font: inherit; border: 1px solid #b9c9cc; border-radius: 6px; }
+  button { font: inherit; padding: .55rem 1rem; border-radius: 6px; border: 1px solid #1c7293; background: #1c7293; color: #fff; cursor: pointer; }
+  button.example { background: #edf3f4; color: #12343b; border-color: #edf3f4; margin: .2rem .3rem .2rem 0; }
+  .row { display: flex; gap: 1rem; margin-top: 1.2rem; }
+  .score { flex: 1; background: #edf3f4; border-radius: 8px; padding: 1rem; }
+  .score b { display: block; font-size: 2rem; color: #1c7293; }
+  .meta { color: #4a636a; font-size: .9rem; margin-top: .8rem; min-height: 1.2rem; }
+  .fallback { color: #b5532f; font-weight: 600; }
+</style>
+</head>
+<body>
+<h1>LiteralLens</h1>
+<p class="lead">How literally is each word of a noun compound used in this sentence? 0 = not literal, 5 = fully literal.</p>
+<label for="compound">Noun compound (two words)</label>
+<input id="compound" value="night owl">
+<label for="sentence">Sentence that contains it</label>
+<textarea id="sentence" rows="3">My brother is a night owl and never sleeps before three.</textarea>
+<p>
+  <button id="go">Score</button>
+  <button class="example" data-c="night owl" data-s="We heard a night owl calling from the old barn.">night owl (bird)</button>
+  <button class="example" data-c="flea market" data-s="We bought an old lamp at the flea market on Sunday.">flea market</button>
+  <button class="example" data-c="olive oil" data-s="Fry the onions in two spoons of olive oil.">olive oil</button>
+</p>
+<div class="row">
+  <div class="score">Modifier<b id="mod">-</b></div>
+  <div class="score">Head<b id="head">-</b></div>
+</div>
+<div class="meta" id="meta"></div>
+<div class="meta" id="health"></div>
+<script>
+const $ = (id) => document.getElementById(id);
+async function score() {
+  $("meta").textContent = "Scoring...";
+  const response = await fetch("/api/predict", { method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ compound: $("compound").value, sentence: $("sentence").value }) });
+  const data = await response.json();
+  if (!response.ok) { $("meta").textContent = "Error: " + (data.detail && data.detail[0] && data.detail[0].msg || data.detail || response.status); return; }
+  $("mod").textContent = data.modifier.toFixed(2);
+  $("head").textContent = data.head.toFixed(2);
+  const source = data.source === "fallback"
+    ? '<span class="fallback">fallback answer (' + data.reason + ')</span>' : "source: " + data.source;
+  $("meta").innerHTML = source + " · " + data.latency_ms + " ms" + (data.compound_found ? "" : " · compound not found in the sentence");
+  health();
+}
+async function health() {
+  const data = await (await fetch("/api/health")).json();
+  $("health").textContent = "Service: " + data.status + " · model: " + data.model + " · instance " + data.instance;
+}
+$("go").onclick = score;
+document.querySelectorAll(".example").forEach((b) => b.onclick = () => { $("compound").value = b.dataset.c; $("sentence").value = b.dataset.s; score(); });
+health();
+</script>
+</body>
+</html>
