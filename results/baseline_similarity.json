@@ -1,0 +1,12 @@
+{
+  "ModAvg": {
+    "spearman": 0.19,
+    "variance_corr": 0.043,
+    "rmse": 0.974
+  },
+  "HeadAvg": {
+    "spearman": 0.222,
+    "variance_corr": 0.084,
+    "rmse": 0.873
+  }
+}

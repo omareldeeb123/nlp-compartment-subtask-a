@@ -1,0 +1,29 @@
+{
+  "args": {
+    "data": "data/en-nn-train.tsv",
+    "model": "microsoft/deberta-v3-base",
+    "epochs": 3,
+    "batch_size": 16,
+    "lr": 2e-05,
+    "max_length": 256,
+    "seed": 43,
+    "max_folds": 5,
+    "name": "main",
+    "no_context": false,
+    "grouped": false,
+    "split": false,
+    "rank_weight": 0.0
+  },
+  "scores": {
+    "ModAvg": {
+      "spearman": 0.595,
+      "variance_corr": 0.335,
+      "rmse": 0.819
+    },
+    "HeadAvg": {
+      "spearman": 0.616,
+      "variance_corr": 0.387,
+      "rmse": 0.696
+    }
+  }
+}

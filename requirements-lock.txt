@@ -1,0 +1,11 @@
+# Exact versions with which the whole pipeline was last checked (Python 3.12, 19 December 2026).
+# Use this file instead of requirements.txt if a newer library release breaks something.
+numpy==2.5.5
+pandas==3.1.2
+scikit-learn==1.10.0
+scipy==1.18.1
+torch==2.16.0
+transformers==5.27.1
+tokenizers==0.23.3
+sentencepiece==0.2.3
+protobuf==7.37.1

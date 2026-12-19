@@ -1,0 +1,13 @@
+# The training data belongs to the task organizers and is not redistributed here
+data/*.tsv
+data/*.zip
+__pycache__/
+*.pyc
+.venv/
+.ipynb_checkpoints/
+# trained weights and submission files are produced by train_final.py
+models/
+submission/
+# local smoke-test outputs and OS files
+results/smoke_*
+.DS_Store
