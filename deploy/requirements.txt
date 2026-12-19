@@ -1,6 +1,7 @@
 # Dependencies of the deployed service only (no PyTorch: the model runs as a compressed ONNX file).
-fastapi
-numpy
-onnxruntime
-tokenizers
+# Pinned to the versions the service was tested with (tokenizers 1.0 changed its interface).
+fastapi==0.168.3
+numpy==2.5.5
+onnxruntime==1.32.0
+tokenizers==0.23.3
 vercel
