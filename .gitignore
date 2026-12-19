@@ -1,6 +1,5 @@
-# The training data belongs to the task organizers and is not redistributed here
-data/*.tsv
 data/*.zip
+# the cloud service is added when it is finished
 __pycache__/
 *.pyc
 .venv/

@@ -31,7 +31,7 @@ are skipped for the variance metric.
 ├── README.md
 ├── requirements.txt       libraries (no fixed versions)
 ├── requirements-lock.txt  exact versions of the last full check
-├── data/                  put en-nn-train.tsv here (see data/README.md)
+├── data/                  en-nn-train.tsv, the training file (source and terms in data/README.md)
 ├── scripts/run_all.sh     reproduces every reported number
 ├── src/
 │   ├── data.py            data loading and deterministic compound-level 5-fold split
@@ -74,8 +74,10 @@ Notes:
 
 ## 4. Data
 
-Download `en-nn-train.tsv` as described in `data/README.md` and place it in `data/`.
-It has 3,480 sentences and 444 compounds. The data are not redistributed here.
+The training file `data/en-nn-train.tsv` is included in this repository, so no download is
+needed. It has 3,480 sentences and 444 compounds. It was released by the task organizers on
+[Codabench](https://www.codabench.org/competitions/17971/); its source and licence terms are in
+[`data/README.md`](data/README.md).
 
 Data note: inside each compound, the order of `ContextID` follows the head score very closely
 (median Spearman 0.99 on the training file). **We never use `ContextID` or row order as a
@@ -243,9 +245,10 @@ over seeds 42, 43 and 44. These are not test results.
 The baselines are deterministic, so they have one value. `no_context` gives the same score to
 every sentence of a compound, so the variance metric is undefined.
 
-**Organizers' official baseline:** the task page did not list baseline scores when this README
-was written (19 December 2026). If the organizers publish a baseline, it will be reported here next
-to our leaderboard result. Our two baselines above stand in for it during development.
+**Organizers' official baseline:** the task Starting Kit contains the official scorer but no
+baseline system, and the task page lists no baseline scores (checked on 19 December 2026). The two
+baselines above are therefore our own, scored with the official metric. If the organizers show a
+baseline on the leaderboard, it will be reported here next to our leaderboard result.
 
 **Leaderboard (test) result:** `<TO BE FILLED AFTER THE EVALUATION PHASE, 10 to 31 January 2027>`
 
@@ -304,9 +307,9 @@ can explain every part of the code and the results.
 
 | Member | Code and experiments owned |
 |---|---|
-| Omar | Baselines (TF-IDF + Ridge, BERT-similarity regression), the `no_context` experiment, the `grouped` batching variant, and the RoBERTa-base encoder comparison (`roberta_base`) |
-| Habiba | Main model (`train_main.py`: DeBERTa-v3-base with `[TGT]` markers, span pooling, two-output head), the `main` runs, the 5-epoch and learning-rate experiments (`tune_ep5`, `tune_lr3e5`), and the final system (`train_final.py`, 3-seed ensemble, submission file) |
-| Youssef | The `rank`, `split` and `full` variants (pairwise ranking loss, score-split architecture) and the `aux_std` experiment (auxiliary rater-standard-deviation outputs) |
+| Omar Eldeeb | Baselines (TF-IDF + Ridge, BERT-similarity regression), the `no_context` experiment, the `grouped` batching variant, and the RoBERTa-base encoder comparison (`roberta_base`) |
+| Habiba Ali Ibrahim | Main model (`train_main.py`: DeBERTa-v3-base with `[TGT]` markers, span pooling, two-output head), the `main` runs, the 5-epoch and learning-rate experiments (`tune_ep5`, `tune_lr3e5`), and the final system (`train_final.py`, 3-seed ensemble, submission file) |
+| Yussef Walaa | The `rank`, `split` and `full` variants (pairwise ranking loss, score-split architecture) and the `aux_std` experiment (auxiliary rater-standard-deviation outputs) |
 
 Shared infrastructure (data loading and folds, metric code, experiment runner scripts, error
 analysis, this README) was written by the whole team and is not counted as individual ownership.
