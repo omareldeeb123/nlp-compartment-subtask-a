@@ -3,6 +3,7 @@
     POST /api/predict   {"compound": "flea market", "sentence": "..."}  ->  two scores in 0..5
     GET  /api/health    state of this instance and of the model
     GET  /api/stats     request counters of this instance
+    GET  /api/warmup    wait until the model of this instance is loaded (used after a cold start)
     POST /api/admin/model   switch the model off or on for every instance (failure test)
     GET  /              demo page
 
@@ -35,10 +36,10 @@ MODEL_REPO = os.environ.get("MODEL_REPO", "omareldeeb123/compartment-en-nn-deber
 MODEL_DIR = os.environ.get("MODEL_DIR", "/tmp/compartment-model")
 MODEL_FILE = os.environ.get("MODEL_FILE", "model.onnx")
 ADMIN_TOKEN = os.environ.get("ADMIN_TOKEN", "")
-MODEL_TIMEOUT_S = float(os.environ.get("MODEL_TIMEOUT_S", "2.5"))   # slower than this -> fallback
-LOAD_WAIT_S = float(os.environ.get("LOAD_WAIT_S", "8"))            # a cold start may wait this long
+MODEL_TIMEOUT_S = float(os.environ.get("MODEL_TIMEOUT_S", "1.5"))   # slower than this -> fallback
+LOAD_WAIT_S = float(os.environ.get("LOAD_WAIT_S", "0.6"))          # a cold start may wait this long
 WORKERS = int(os.environ.get("MODEL_WORKERS", "2"))                 # parallel model calls per instance
-MAX_WAITING = int(os.environ.get("MAX_WAITING", "24"))              # more waiting requests -> fallback
+MAX_WAITING = int(os.environ.get("MAX_WAITING", "8"))               # more waiting requests -> fallback
 CACHE_SIZE = int(os.environ.get("CACHE_SIZE", "20000"))
 BREAKER_ERRORS, BREAKER_SECONDS = 3, 30                             # circuit breaker
 MARKERS = ("[TGT]", "[/TGT]")
@@ -258,6 +259,15 @@ def health():
             "model_load_seconds": model.load_seconds, "instance": INSTANCE,
             "uptime_seconds": round(time.time() - STARTED), "shared_switch": runtime_cache is not None,
             "cpus": os.cpu_count(), "region": os.environ.get("VERCEL_REGION", "local")}
+
+
+@app.get("/api/warmup")
+async def warmup():
+    """Keep the instance busy until the model is loaded (at most 25 s), then report its state."""
+    deadline = time.time() + 25
+    while not model.ready.is_set() and time.time() < deadline:
+        await asyncio.sleep(0.2)
+    return health()
 
 
 @app.get("/api/stats")

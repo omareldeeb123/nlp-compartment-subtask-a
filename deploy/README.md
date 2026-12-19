@@ -3,7 +3,7 @@
 The trained model behind an HTTP API, with a cache and a fallback. It is the model component of
 the hypothetical startup described in the bonus design document.
 
-Live: https://literallens.vercel.app (demo page) · `POST /api/predict` · `GET /api/health` · `GET /api/stats`
+Live: https://literallens.vercel.app (demo page) · `POST /api/predict` · `GET /api/health` · `GET /api/stats` · `GET /api/warmup`
 
 ```bash
 curl -X POST https://literallens.vercel.app/api/predict -H 'content-type: application/json' \
@@ -49,10 +49,10 @@ cd deploy && MODEL_DIR=../models/onnx ADMIN_TOKEN=test uvicorn app:app --port 80
 | Situation | What the service does | `reason` in the answer |
 |---|---|---|
 | Model switched off (`POST /api/admin/model`) | fallback | `model_switched_off` |
-| Model still loading after a cold start | waits up to 8 s, then fallback | `model_loading` |
+| Model still loading after a cold start | waits up to 0.6 s, then fallback (`GET /api/warmup` waits for the model) | `model_loading` |
 | Model file cannot be loaded | fallback, new attempt every 20 s | `model_failed_to_load` |
-| More than 24 requests waiting on one instance | fallback | `overloaded` |
-| One prediction takes longer than 2.5 s | fallback | `model_timeout` |
+| More than 8 requests waiting for the model on one instance | fallback at once (load shedding) | `overloaded` |
+| One prediction takes longer than 1.5 s | fallback | `model_timeout` |
 | Three model errors in a row | fallback for 30 s (circuit breaker), then a new attempt | `circuit_open` |
 
 The fallback answers with the mean human rating of the compound when it is in the training data,

@@ -57,9 +57,14 @@ async function health() {
   const data = await (await fetch("/api/health")).json();
   $("health").textContent = "Service: " + data.status + " · model: " + data.model + " · instance " + data.instance;
 }
+async function warmup() {
+  $("health").textContent = "Starting the model...";
+  await fetch("/api/warmup");
+  health();
+}
 $("go").onclick = score;
 document.querySelectorAll(".example").forEach((b) => b.onclick = () => { $("compound").value = b.dataset.c; $("sentence").value = b.dataset.s; score(); });
-health();
+warmup();
 </script>
 </body>
 </html>
