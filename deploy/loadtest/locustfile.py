@@ -38,7 +38,7 @@ counter = itertools.count()
 os.makedirs(os.path.dirname(OUT), exist_ok=True)
 out_file = open(OUT, "w", newline="")
 writer = csv.writer(out_file)
-writer.writerow(["time", "elapsed_s", "users", "source", "reason", "latency_ms", "status", "ok", "instance"])
+writer.writerow(["time", "elapsed_s", "users", "source", "reason", "latency_ms", "server_ms", "status", "ok", "instance"])
 state = {"start": None, "runner": None}
 
 
@@ -59,7 +59,7 @@ class Visitor(HttpUser):
         if UNIQUE:
             sentence = f"{sentence} (ref {next(counter)})"
         started = time.time()
-        source = reason = instance = ""
+        source = reason = instance = server_ms = ""
         with self.client.post("/api/predict", json={"compound": compound, "sentence": sentence},
                               name="predict", timeout=30, catch_response=True) as response:
             ok = response.status_code == 200
@@ -67,6 +67,7 @@ class Visitor(HttpUser):
                 try:
                     body = response.json()
                     source, reason, instance = body["source"], body.get("reason") or "", body["instance"]
+                    server_ms = body["latency_ms"]
                     ok = 0 <= body["modifier"] <= 5 and 0 <= body["head"] <= 5
                 except Exception:
                     ok = False
@@ -77,7 +78,7 @@ class Visitor(HttpUser):
             status = response.status_code
         users = state["runner"].user_count if state["runner"] else 0
         writer.writerow([round(started, 3), round(started - state["start"], 2), users, source, reason,
-                         round((time.time() - started) * 1000, 1), status, int(ok), instance])
+                         round((time.time() - started) * 1000, 1), server_ms, status, int(ok), instance])
 
 
 def switch_model(host, enabled):

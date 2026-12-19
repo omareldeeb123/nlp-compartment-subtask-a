@@ -45,7 +45,9 @@ if args.mode == "steps":
                      "model_%": round(100 * (part["kind"] == "model").mean(), 1),
                      "cache_%": round(100 * (part["kind"] == "cache").mean(), 1),
                      "fallback_%": round(100 * (part["kind"] == "fallback").mean(), 1),
-                     "instances": part.loc[part["instance"] != "", "instance"].nunique()})
+                     "instances": part.loc[part["instance"] != "", "instance"].nunique(),
+                     "model_server_ms": round(pd.to_numeric(part.loc[part["kind"] == "model", "server_ms"]).mean())
+                     if (part["kind"] == "model").any() else None})
     table = pd.DataFrame(rows)
     table["within_service_level"] = (table["p95_ms"] <= args.p95_limit) & (table["error_%"] < 1)
     table.to_csv(prefix + "_summary.csv", index=False)

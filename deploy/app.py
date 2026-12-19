@@ -256,7 +256,8 @@ def model_state():
 def health():
     return {"status": "ok", "model": model_state(), "model_error": model.error,
             "model_load_seconds": model.load_seconds, "instance": INSTANCE,
-            "uptime_seconds": round(time.time() - STARTED), "shared_switch": runtime_cache is not None}
+            "uptime_seconds": round(time.time() - STARTED), "shared_switch": runtime_cache is not None,
+            "cpus": os.cpu_count(), "region": os.environ.get("VERCEL_REGION", "local")}
 
 
 @app.get("/api/stats")
