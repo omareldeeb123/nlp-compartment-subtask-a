@@ -11,7 +11,7 @@ to a raw CSV file (time, users, source of the answer, latency, success), which a
     # failure test: constant load, the model is switched off after 60 s and on again after 120 s
     FAILURE_TEST=1 STEPS=10 STEP_SECONDS=180 ADMIN_TOKEN=... locust -f ... --headless --host https://<app>
 
-Environment variables: STEPS, STEP_SECONDS (60), OUT (raw CSV path), DATA (training file),
+Environment variables: STEPS, STEP_SECONDS (60), SPAWN_RATE, OUT (raw CSV path), DATA (training file),
 UNIQUE=1 (make every request different, so that the cache never answers), FAILURE_TEST, ADMIN_TOKEN.
 Only test a deployment that you own.
 """
@@ -29,6 +29,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 STEPS = [int(x) for x in os.environ.get("STEPS", "5,10,20,40,80,160").split(",")]
 STEP_SECONDS = int(os.environ.get("STEP_SECONDS", "60"))
 UNIQUE = os.environ.get("UNIQUE") == "1"
+SPAWN_RATE = float(os.environ.get("SPAWN_RATE", "0"))   # users started per second (default: all at once)
 OUT = os.environ.get("OUT", os.path.join(HERE, "results", "requests.csv"))
 DATA = os.environ.get("DATA", os.path.join(HERE, "..", "..", "data", "en-nn-train.tsv"))
 
@@ -47,7 +48,7 @@ class Steps(LoadTestShape):
         step = int(self.get_run_time() // STEP_SECONDS)
         if step >= len(STEPS):
             return None
-        return STEPS[step], max(STEPS[step], 10)
+        return STEPS[step], SPAWN_RATE or max(STEPS[step], 10)
 
 
 class Visitor(HttpUser):

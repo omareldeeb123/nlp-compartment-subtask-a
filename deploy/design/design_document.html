@@ -1,0 +1,288 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>LiteralLens: cloud deployment and startup system design</title>
+<style>
+  @page { size: A4; margin: 17mm 17mm 18mm 17mm; }
+  body { font-family: Helvetica, Arial, sans-serif; font-size: 10.2pt; line-height: 1.42; color: #16262b; }
+  h1 { font-size: 21pt; margin: 0 0 4pt; color: #12343b; }
+  h2 { font-size: 13.5pt; margin: 20pt 0 6pt; color: #12343b; break-after: avoid; }
+  h3 { font-size: 10.8pt; margin: 12pt 0 3pt; color: #1c7293; break-after: avoid; }
+  p { margin: 0 0 7pt; }
+  ul, ol { margin: 0 0 7pt; padding-left: 16pt; }
+  li { margin-bottom: 2.5pt; }
+  .sub { color: #4a636a; margin-bottom: 12pt; }
+  table { border-collapse: collapse; width: 100%; margin: 5pt 0 10pt; font-size: 9.2pt; break-inside: avoid; }
+  th { text-align: left; background: #12343b; color: #fff; padding: 4pt 6pt; font-weight: 600; }
+  td { padding: 4pt 6pt; border-bottom: 0.6pt solid #cfdadc; vertical-align: top; }
+  td.n, th.n { text-align: right; white-space: nowrap; }
+  tr.hl td { background: #edf3f4; font-weight: 600; }
+  .box { background: #edf3f4; border-radius: 5pt; padding: 9pt 11pt; margin: 8pt 0 10pt; break-inside: avoid; }
+  .box b.big { font-size: 16pt; color: #1c7293; display: block; }
+  .grid { display: flex; gap: 8pt; }
+  .grid .box { flex: 1; margin: 6pt 0; }
+  figure { margin: 8pt 0 10pt; break-inside: avoid; }
+  figure img { width: 100%; }
+  figcaption { font-size: 8.8pt; color: #4a636a; margin-top: 3pt; }
+  code { font-family: Menlo, Consolas, monospace; font-size: 8.8pt; background: #f1f4f5; padding: 0 2pt; }
+  pre { font-family: Menlo, Consolas, monospace; font-size: 8.3pt; background: #f1f4f5; padding: 6pt 8pt; border-radius: 4pt; white-space: pre-wrap; break-inside: avoid; }
+  .note { font-size: 9pt; color: #4a636a; }
+  .pagebreak { break-before: page; }
+  svg text { font-family: Helvetica, Arial, sans-serif; }
+</style>
+</head>
+<body>
+
+<h1>LiteralLens: cloud deployment and startup system design</h1>
+<p class="sub">SemEval-2027 Task 5 project bonus · Omar Eldeeb, Habiba Ali Ibrahim, Yussef Walaa · Faculty of Computers and Data Science, Alexandria University · 19 December 2026<br>
+Live service: <b>https://literallens.vercel.app</b> · Code: github.com/omareldeeb123/nlp-compartment-subtask-a (folder <code>deploy/</code>)</p>
+
+<h2>1. Summary</h2>
+<p>LiteralLens is a hypothetical startup for translation teams. Its product reads a text before it is translated and flags the noun compounds that are not meant literally, such as <i>night owl</i> or <i>couch potato</i>, because these are the ones that machine translation and hurried translators get wrong. Our SemEval model is one step of that product: it gives each compound in its sentence two scores from 0 (not literal) to 5 (fully literal).</p>
+<p>This document describes the full system we would run in production, the part of it that we deployed and tested, what happens when the model fails, how many users the deployment carried, what it costs, and the business plan.</p>
+
+<div class="grid">
+<div class="box"><b class="big">500 users</b>184 requests per second, 0 failed requests, p95 latency 1.04 s. Largest load we tested.</div>
+<div class="box"><b class="big">0 errors</b>in 24,092 test requests, including 60 s with the model switched off.</div>
+<div class="box"><b class="big">$0.014</b>cloud cost per 1,000 model answers, against a price of $0.25.</div>
+</div>
+<p>Service level used in this document: <b>p95 latency of at most 1.5 s measured at the client, and fewer than 1% failed requests.</b> The deployment met it at every load step up to 500 concurrent users. At 320 users 98.6% of the answers came from the model; at 500 users 7.5% were fallback answers, which is the first sign of a limit (section 6).</p>
+
+
+<h2>2. The startup</h2>
+<h3>Customer and problem</h3>
+<p>The customer is a translation team: a language service provider, or the localization group of a software or media company. Most of their text now goes through machine translation and is then corrected by a person. Reviewers do not have time to read every sentence carefully, so they rely on checks that point them to risky places. The checks they have today look at terminology, numbers, tags and consistency. None of them notices that <i>the project hit a brick wall</i> does not involve a wall. A compound that is translated word for word when it was meant figuratively gives a sentence that is fluent and wrong, which is the kind of error reviewers miss.</p>
+<h3>Product</h3>
+<p>LiteralLens is an API and a plug-in for translation tools. For every sentence it returns the compounds it found, their two scores, and a flag when a score is below the customer's threshold. In the translation tool the flagged compounds are highlighted with the advice "translate the meaning, not the words". For large jobs a whole document is uploaded, scanned in the background, and returned as a report that lists the risky sentences first, so that a senior reviewer can be given exactly those.</p>
+<h3>Where the model sits</h3>
+<table>
+<tr><th style="width:5%">Step</th><th style="width:24%">Component</th><th>What it does</th><th style="width:20%">Built with</th></tr>
+<tr><td>1</td><td>Intake</td><td>Checks the API key and the quota, splits a text into sentences</td><td>Rules</td></tr>
+<tr><td>2</td><td>Candidate finder</td><td>Finds two-word noun compounds in each sentence</td><td>Part-of-speech patterns</td></tr>
+<tr class="hl"><td>3</td><td>Literalness scorer</td><td>Scores the modifier and the head of each compound in its sentence, 0 to 5</td><td>Our SemEval model</td></tr>
+<tr><td>4</td><td>Decision rules</td><td>Compares the scores with the customer's thresholds, sets the flags, orders the sentences by risk</td><td>Rules</td></tr>
+<tr><td>5</td><td>Delivery</td><td>API answer, highlights in the translation tool, report for a document job</td><td>API, plug-in</td></tr>
+</table>
+<p>The model is the only step that needs real computing power and the only one that can be slow or unavailable, so the system design below is built around it. The prototype we deployed implements step 3 with its cache and fallback; steps 1, 2, 4 and 5 are design only.</p>
+
+<h2>3. System design</h2>
+<p>The design below is the production system we would build on Google Cloud. It is hypothetical; section 4 says which parts exist today.</p>
+<figure>
+<svg viewBox="0 0 720 405" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Architecture diagram">
+  <defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#4a636a"/></marker></defs>
+  <rect x="140" y="8" width="572" height="340" rx="8" fill="none" stroke="#9fb4b8" stroke-dasharray="5 4"/>
+  <text x="150" y="24" font-size="9.5" fill="#4a636a">Region A, three zones. Region B is a second copy behind the same load balancer.</text>
+  <g font-size="11" font-weight="600" fill="#12343b">
+    <rect x="8" y="150" width="112" height="76" rx="6" fill="#edf3f4"/><text x="18" y="170">Clients</text>
+    <rect x="152" y="150" width="124" height="76" rx="6" fill="#edf3f4"/><text x="162" y="170">Load balancer</text>
+    <rect x="308" y="126" width="150" height="124" rx="6" fill="#12343b"/><text x="318" y="146" fill="#e8a33d">API service</text>
+    <rect x="308" y="38" width="150" height="58" rx="6" fill="#edf3f4"/><text x="318" y="57">Cache (Redis)</text>
+    <rect x="520" y="126" width="180" height="124" rx="6" fill="#1c7293"/><text x="530" y="146" fill="#fff">Model service</text>
+    <rect x="308" y="280" width="150" height="58" rx="6" fill="#edf3f4"/><text x="318" y="299">Job queue (Pub/Sub)</text>
+    <rect x="520" y="280" width="180" height="58" rx="6" fill="#edf3f4"/><text x="530" y="299">Document workers</text>
+    <rect x="152" y="280" width="124" height="58" rx="6" fill="#edf3f4"/><text x="162" y="299">Database (Firestore)</text>
+    <rect x="8" y="280" width="112" height="58" rx="6" fill="#edf3f4"/><text x="18" y="299">File storage</text>
+    <rect x="8" y="362" width="704" height="36" rx="6" fill="#edf3f4"/><text x="18" y="377">Operations</text>
+  </g>
+  <g font-size="9.2" fill="#16262b">
+    <text x="18" y="186">Translation-tool</text><text x="18" y="198">plug-in, web app,</text><text x="18" y="210">API users</text>
+    <text x="162" y="186">Global HTTPS, TLS,</text><text x="162" y="198">firewall, rate limits,</text><text x="162" y="210">health checks</text>
+    <text x="318" y="72">Answers kept 24 h,</text><text x="318" y="84">request counters</text>
+    <text x="318" y="315">Document jobs wait here,</text><text x="318" y="327">failed jobs are retried</text>
+    <text x="530" y="315">Take jobs, call the model in</text><text x="530" y="327">batches, write the report</text>
+    <text x="162" y="315">Customers, key hashes,</text><text x="162" y="327">usage, job status</text>
+    <text x="18" y="315">Documents, reports,</text><text x="18" y="327">model versions</text>
+    <text x="18" y="390">Dashboards and alerts for latency, errors, fallback share, queue length and spend · central logs · secrets in Secret Manager · least-privilege service accounts</text>
+  </g>
+  <g font-size="9.2" fill="#ffffff">
+    <text x="318" y="162">Cloud Run, 2 to 20 instances</text><text x="318" y="176">Keys and quotas (steps 1, 2)</text><text x="318" y="190">Cache lookup</text><text x="318" y="204">Calls the model: 1.5 s limit,</text><text x="318" y="216">one retry, circuit breaker</text><text x="318" y="230">Fallback table in memory</text><text x="318" y="242">Flag rules (step 4)</text>
+    <text x="530" y="162">Cloud Run, 2 vCPU, 2 GB, no GPU</text><text x="530" y="176">DeBERTa-v3-base as ONNX (271 MB)</text><text x="530" y="190">0 to 40 instances, scales on</text><text x="530" y="202">requests in flight per instance</text><text x="530" y="216">Private: only the API service</text><text x="530" y="228">and the workers can call it</text><text x="530" y="242">Start-up and liveness probes</text>
+  </g>
+  <g stroke="#4a636a" stroke-width="1.3" fill="none" marker-end="url(#a)">
+    <line x1="120" y1="188" x2="150" y2="188"/><line x1="276" y1="188" x2="306" y2="188"/>
+    <line x1="458" y1="188" x2="518" y2="188"/>
+    <line x1="383" y1="126" x2="383" y2="98" marker-start="url(#a)"/>
+    <line x1="383" y1="250" x2="383" y2="278"/>
+    <line x1="458" y1="309" x2="518" y2="309"/>
+    <line x1="610" y1="280" x2="610" y2="252"/>
+    <line x1="320" y1="250" x2="262" y2="278"/>
+    <polyline points="610,338 610,355 64,355 64,340" stroke-dasharray="3 3"/>
+  </g>
+</svg>
+<figcaption>Figure 1. Target production system. Solid arrows are requests; the dashed arrow is the report written by the document workers. An interactive request goes left to right and is answered in well under a second. A document job goes down through the queue and is answered later.</figcaption>
+</figure>
+
+<h3>Design decisions</h3>
+<table>
+<tr><th style="width:19%">Requirement</th><th style="width:36%">Decision</th><th>Reason</th></tr>
+<tr><td>Load balancing and autoscaling</td><td>One global HTTPS load balancer in front of Cloud Run services. The API service runs 2 to 20 instances, the model service 0 to 40, both scaled on the number of requests in flight per instance.</td><td>Traffic follows office hours of translation teams, so it rises and falls every day. Paying per instance-second is cheaper than fixed servers, and the load balancer moves traffic to the other region when one is unhealthy.</td></tr>
+<tr><td>Model serving</td><td>The model runs on CPU as an ONNX file of 271 MB (the PyTorch file is 735 MB), 2 vCPU and 2 GB per instance, at most 4 requests in flight per instance. No GPU.</td><td>A sentence takes 0.1 to 0.4 s on a CPU instance in our deployment, which is fast enough for an interactive answer. A GPU would stand idle most of the day and costs far more per hour. The small file also makes a new instance ready in about 5 s.</td></tr>
+<tr><td>Queue for slow requests</td><td>A document upload becomes one job in Pub/Sub. Workers take jobs, score the sentences in batches and write a report. A job that fails is delivered again; after five failures it goes to a dead-letter queue.</td><td>A 50,000-word document has about 2,500 sentences and cannot be answered inside one web request. The queue also protects interactive users: workers are capped, so a large job cannot take all model instances.</td></tr>
+<tr><td>Caching</td><td>Redis keeps each answer for 24 hours under a hash of compound and sentence. The API service checks it before calling the model.</td><td>Translation projects repeat sentences (product strings, legal text, updates of earlier versions). A cache hit costs almost nothing and is not affected by a model outage.</td></tr>
+<tr><td>Database and storage</td><td>Firestore for customers, hashed API keys, usage counters and job status. Cloud Storage for uploaded documents, reports and model versions.</td><td>The records are small and keyed by customer, so a document database with no servers to manage is enough. Uploaded documents are deleted after 30 days; sentences in the cache are stored only as hashes.</td></tr>
+<tr><td>Fault tolerance</td><td>Each Cloud Run service is spread over three zones. A second region holds a warm copy. The load balancer and Cloud Run probe <code>/api/health</code>. The API service calls the model with a 1.5 s limit and one retry with a short random delay.</td><td>Losing one zone removes a third of the instances and the rest scale up. Losing a region is handled by the load balancer. The retry covers a single slow or restarting instance without doubling the load during a real outage.</td></tr>
+<tr><td>Fallback</td><td>If the model is off, loading, too slow, overloaded, or failing repeatedly (circuit breaker), the API service answers from a table: the mean human rating of the compound if known, otherwise of its two words. The answer is marked <code>degraded</code>.</td><td>A flagging product is still useful with a rougher score, while an error blocks the translator. The mark lets the customer show the flag as "low confidence" and lets us measure how often it happens.</td></tr>
+<tr><td>Monitoring and alerts</td><td>Dashboards for requests per second, p50 and p95 latency, error share, fallback share by reason, cache hit share, queue length and instance count. Alerts page the on-call person when p95 is above 1 s, errors above 1% or fallback above 5% for five minutes, and when the queue is older than 15 minutes.</td><td>Fallback share is the earliest sign of model trouble, because users still get answers and would not complain. Our prototype already reports these counters at <code>/api/stats</code>.</td></tr>
+<tr><td>Security</td><td>TLS everywhere. API keys are stored as hashes and sent in a header. Rate limits per key and per address at the load balancer. The model service has no public address. Secrets are in Secret Manager. Each service has its own account with the fewest permissions.</td><td>Customer text is often unpublished and confidential. The smallest reachable surface and the shortest storage time are the simplest ways to protect it.</td></tr>
+<tr><td>Cost control</td><td>Budget alerts at 50%, 90% and 100% of the monthly budget, and upper limits on instance counts.</td><td>An autoscaled system can also scale its bill. Section 7 gives the estimate at low and at peak traffic.</td></tr>
+</table>
+
+<h2>4. What is deployed today</h2>
+<p>We deployed the model step with its cache and fallback as one service on Vercel, on the free plan. Vercel was chosen because it gives a public HTTPS address, automatic scaling of instances and deployment from our GitHub repository at no cost. Our first choice, a free Hugging Face Space, now requires a paid subscription for this kind of application.</p>
+<table>
+<tr><th style="width:22%">Part of the design</th><th>In the deployed prototype</th><th style="width:15%">Status</th></tr>
+<tr><td>Load balancer, TLS</td><td>Vercel's network in front of the function; HTTPS address <code>literallens.vercel.app</code></td><td>Running</td></tr>
+<tr><td>Autoscaling</td><td>Vercel starts more instances of the function when traffic grows (region <code>iad1</code>, 2 vCPU per instance). The load test saw up to 51 different instances.</td><td>Running</td></tr>
+<tr><td>Model service</td><td>The fine-tuned DeBERTa-v3-base (seed 42 of our final system) exported to ONNX, run with <code>onnxruntime</code> inside the function. The file is downloaded from a Hugging Face model repository when an instance starts.</td><td>Running</td></tr>
+<tr><td>API service</td><td>FastAPI application in the same function: validation, cache lookup, model call with a time limit, load shedding, circuit breaker, fallback</td><td>Running</td></tr>
+<tr><td>Cache</td><td>In memory, per instance, 20,000 answers, least recently used entry removed first</td><td>Running, simpler than Redis</td></tr>
+<tr><td>Fallback</td><td>Table built from the training data (444 compounds, 312 modifiers, 86 heads), stored in the function</td><td>Running</td></tr>
+<tr><td>Health checks and monitoring</td><td><code>/api/health</code> (state of the instance and of the model), <code>/api/stats</code> (requests by source, fallback reasons, latency percentiles), Vercel's request logs</td><td>Running, no alerts</td></tr>
+<tr><td>Failure switch</td><td><code>POST /api/admin/model</code> with a secret token switches the model off or on for all instances through Vercel's shared runtime cache. It resets itself after a set time.</td><td>Running</td></tr>
+<tr><td>Queue, workers, database, file storage, second region, API keys</td><td>Not built</td><td>Design only</td></tr>
+</table>
+<p>The exported model gives the same scores as the PyTorch model: on 300 training sentences the mean absolute difference is 0.010 points and the rank correlation between the two is 1.000. To make the file small, the word-embedding table is stored with 8-bit values and all other weights as 16-bit floats. Storing the encoder layers with 8-bit values was tried and rejected, because it moved the scores by more than 0.5 points.</p>
+
+<h2>5. Failure handling</h2>
+<p>The service is built so that a request always gets an answer, and the answer says how it was made.</p>
+<table>
+<tr><th style="width:30%">Situation</th><th>What the service does</th><th style="width:21%">Reason in the answer</th></tr>
+<tr><td>The same question was answered before</td><td>Returns the stored answer without calling the model</td><td>source <code>cache</code></td></tr>
+<tr><td>Model switched off</td><td>Fallback</td><td><code>model_switched_off</code></td></tr>
+<tr><td>New instance, model still loading</td><td>Waits up to 0.6 s, then fallback. Loading continues in the background (about 5 s).</td><td><code>model_loading</code></td></tr>
+<tr><td>Model file cannot be loaded</td><td>Fallback, and a new attempt every 20 s</td><td><code>model_failed_to_load</code></td></tr>
+<tr><td>More than 8 requests waiting for the model on one instance</td><td>Fallback at once, so that waiting times do not grow (load shedding)</td><td><code>overloaded</code></td></tr>
+<tr><td>A prediction takes longer than 1.5 s</td><td>Fallback</td><td><code>model_timeout</code></td></tr>
+<tr><td>Three model errors in a row</td><td>The model is not called for 30 s (circuit breaker), fallback meanwhile, then a new attempt</td><td><code>circuit_open</code></td></tr>
+</table>
+<p>The fallback is weaker than the model, and we measured by how much. For a compound that is in the training data it returns the mean human rating of that compound. For a new compound it uses the mean rating of its modifier and of its head. In the same compound-level cross-validation that we use for the model, this second case reaches a Spearman correlation of 0.259 for the modifier and 0.399 for the head, against 0.599 and 0.617 for one model. It ignores the sentence, so it cannot tell a literal <i>night owl</i> from a figurative one.</p>
+
+<h3>Failure test</h3>
+<p>Twenty users sent requests for three minutes. After 61 s we switched the model off for all instances, after 121 s we switched it on again. Every sentence was new, so the cache could not help.</p>
+<figure><img src="../loadtest/results/failure.png" alt="Failure test"><figcaption>Figure 2. Failure test. Top: where the answers came from, in 10-second windows. Bottom: p95 latency at the client.</figcaption></figure>
+<table>
+<tr><th>Phase</th><th class="n">Requests</th><th class="n">Failed</th><th>Source of the answers</th><th class="n">p95 latency</th></tr>
+<tr><td>Model on (0 to 60 s)</td><td class="n">442</td><td class="n">0</td><td>100% model</td><td class="n">0.9 to 1.4 s</td></tr>
+<tr><td>Model off (61 to 121 s)</td><td class="n">525</td><td class="n">0</td><td>fallback (one last model answer in the first second)</td><td class="n">0.3 to 0.5 s</td></tr>
+<tr><td>Model on again (121 to 180 s)</td><td class="n">453</td><td class="n">0</td><td>model again; 10.7% fallback in the first 10 s, then 100% model</td><td class="n">0.9 to 1.6 s</td></tr>
+</table>
+<p>No request failed: 1,420 requests, 0 errors, 532 fallback answers. Users kept getting answers, marked as degraded, and they got them faster than before because the table lookup needs no computation. The cost of the outage is quality, not availability. The same path is used in a real outage, when the model file cannot be loaded or the circuit breaker opens.</p>
+
+
+
+<h2>6. Load test</h2>
+<h3>Method</h3>
+<ul>
+<li>Tool: Locust, run from one laptop in Egypt against <code>https://literallens.vercel.app</code> (region US East). About 0.28 s of every measured latency is network and platform time between the two.</li>
+<li>Each simulated user sends a compound and a sentence from the training file to <code>POST /api/predict</code>, waits 1 to 3 seconds, and repeats. A unique reference is added to every sentence, so the cache never answers and <b>every request needs the model</b>. This is the hardest case for the service.</li>
+<li>The number of users goes up in steps: 5, 10, 20, 40, 80, 160, 320 (60 s each), and one more step at 500 users (50 s). The first 15 s of a step are left out of its numbers, because the platform is still starting instances.</li>
+<li>A request counts as failed if the status is not 200 or the scores are missing or out of range. Fallback answers are not failures; they are counted separately.</li>
+<li>Every request is stored in a raw CSV file (22,672 lines for these two runs).</li>
+</ul>
+<h3>Results</h3>
+<table>
+<tr><th class="n">Users</th><th class="n">Requests/s</th><th class="n">p50 ms</th><th class="n">p95 ms</th><th class="n">p99 ms</th><th class="n">Failed %</th><th class="n">Model %</th><th class="n">Fallback %</th><th class="n">Instances</th><th class="n">Server ms</th></tr>
+<tr><td class='n'>5</td><td class='n'>2.0</td><td class='n'>429</td><td class='n'>578</td><td class='n'>650</td><td class='n'>0.0</td><td class='n'>98.9</td><td class='n'>1.1</td><td class='n'>2</td><td class='n'>185</td></tr><tr><td class='n'>10</td><td class='n'>4.0</td><td class='n'>446</td><td class='n'>690</td><td class='n'>783</td><td class='n'>0.0</td><td class='n'>94.5</td><td class='n'>5.5</td><td class='n'>2</td><td class='n'>229</td></tr><tr><td class='n'>20</td><td class='n'>7.7</td><td class='n'>557</td><td class='n'>865</td><td class='n'>1010</td><td class='n'>0.0</td><td class='n'>99.4</td><td class='n'>0.6</td><td class='n'>4</td><td class='n'>312</td></tr><tr><td class='n'>40</td><td class='n'>14.8</td><td class='n'>662</td><td class='n'>1026</td><td class='n'>1262</td><td class='n'>0.0</td><td class='n'>87.4</td><td class='n'>12.6</td><td class='n'>6</td><td class='n'>383</td></tr><tr><td class='n'>80</td><td class='n'>29.0</td><td class='n'>673</td><td class='n'>1120</td><td class='n'>1549</td><td class='n'>0.0</td><td class='n'>94.6</td><td class='n'>5.4</td><td class='n'>9</td><td class='n'>426</td></tr><tr><td class='n'>160</td><td class='n'>59.2</td><td class='n'>665</td><td class='n'>1044</td><td class='n'>1326</td><td class='n'>0.0</td><td class='n'>99.7</td><td class='n'>0.3</td><td class='n'>19</td><td class='n'>404</td></tr><tr class="hl"><td class='n'>320</td><td class='n'>117.6</td><td class='n'>665</td><td class='n'>1065</td><td class='n'>1357</td><td class='n'>0.0</td><td class='n'>98.6</td><td class='n'>1.4</td><td class='n'>37</td><td class='n'>408</td></tr><tr class="hl"><td class='n'>500</td><td class='n'>183.9</td><td class='n'>642</td><td class='n'>1036</td><td class='n'>1311</td><td class='n'>0.0</td><td class='n'>92.5</td><td class='n'>7.5</td><td class='n'>51</td><td class='n'>407</td></tr>
+</table>
+<p class="note">Latencies are measured at the client. "Server ms" is the mean time a model answer spent inside the service, including waiting for a free model worker. "Instances" is the number of different instances that answered during the step.</p>
+<figure><img src="../loadtest/results/steps_unique.png" alt="Load test"><figcaption>Figure 3. Step test from 5 to 320 users: latency, throughput with the share of failed requests, and source of the answers.</figcaption></figure>
+<h3>What the numbers say</h3>
+<ul>
+<li><b>Maximum concurrent users at p95 of 1.5 s and under 1% failed requests: 500, the largest load we tested.</b> At 500 users the service answered 184 requests per second with a p95 of 1.04 s and no failed request. We did not reach a load at which requests fail.</li>
+<li><b>With the stricter condition that fewer than 5% of the answers are fallback answers: 320 users</b> (118 requests per second, p95 1.07 s, 1.4% fallback).</li>
+<li>Throughput grew in proportion to the number of users, because the platform kept adding instances: 2 at 5 users, 37 at 320, 51 at 500. One instance carried about 3 to 4 model answers per second.</li>
+<li>Latency stopped growing after 40 users. The p95 stayed between 1.03 and 1.12 s from 40 to 500 users. About 0.4 s of it is the model and 0.28 s the network, so a limit of 1.0 s is passed only up to 20 users from our location. A client in the same region as the service would see about 0.28 s less.</li>
+<li><b>The first limit is the start of new instances, not the model.</b> A new instance has to download the 271 MB model file before it can use the model. Of the 517 fallback answers in the 500-user run, 481 came from instances whose first download had failed and that were waiting to try again, 18 from instances that were still loading, 17 from load shedding and 1 from a timeout. We did not record the error message of the failed downloads; many instances asking for the same file at the same moment is the likely cause. In the production design the model file is part of the container image, which removes this download.</li>
+<li>We stopped at 500 users to stay inside the limits of the free plan. The test used about 24,000 requests in total.</li>
+</ul>
+
+
+
+<h2>7. Cost</h2>
+<h3>Cost per 1,000 requests, from the load test</h3>
+<p>The prototype ran on a free plan, so its bill is zero. To get a real figure we price the measured work at Google Cloud Run list prices (us-central1, request-based billing, read on 19 December 2026): $0.000024 per vCPU-second, $0.0000025 per GiB-second and $0.40 per million requests.</p>
+<table>
+<tr><th>Step</th><th class="n">Value</th></tr>
+<tr><td>Price of one instance with 2 vCPU and 2 GiB: 2 × 0.000024 + 2 × 0.0000025</td><td class="n">$0.000053 per second</td></tr>
+<tr><td>Model answers per instance per second at 500 users (measured)</td><td class="n">3.78</td></tr>
+<tr><td>Instance time for 1,000 model answers: 1,000 / 3.78</td><td class="n">265 s</td></tr>
+<tr><td>Compute: 265 × 0.000053</td><td class="n">$0.0140</td></tr>
+<tr><td>Request fee: 1,000 × 0.40 / 1,000,000</td><td class="n">$0.0004</td></tr>
+<tr class="hl"><td>Cloud cost per 1,000 requests answered by the model</td><td class="n">$0.014</td></tr>
+<tr><td>Price per 1,000 sentences (Team plan above its quota)</td><td class="n">$0.25</td></tr>
+</table>
+<p>A request answered from the cache or by the fallback needs a few milliseconds and costs about the request fee only.</p>
+<h3>Monthly estimate for the production design</h3>
+<table>
+<tr><th style="width:38%">Item</th><th>Low traffic: 100,000 requests a month, one region</th><th>Peak plan: 20 million requests a month, 185 requests/s at the busiest moment, two regions</th></tr>
+<tr><td>Model service, pay per use ($0.0144 per 1,000)</td><td>$1 (inside the Cloud Run free allowance)</td><td>$202 (14 million model answers, assuming 30% cache hits)</td></tr>
+<tr><td>Model service, instances kept running (2 vCPU, 2 GiB, $105 each per month)</td><td>none: scales to zero, the fallback covers the 5 s start</td><td>$420 (2 per region)</td></tr>
+<tr><td>API service, instances kept running (1 vCPU, 0.5 GiB, $50 each per month)</td><td>$50 (1)</td><td>$200 (2 per region)</td></tr>
+<tr><td>API service, pay per use</td><td>under $1</td><td>$18</td></tr>
+<tr><td>Redis cache, 1 GiB Basic ($0.049 per hour)</td><td>$36</td><td>$72 (one per region)</td></tr>
+<tr><td>Load balancer ($0.025 per hour, $0.008 per GiB each way)</td><td>$18</td><td>$19</td></tr>
+<tr><td>Queue, database, file storage</td><td>under $1</td><td>about $5</td></tr>
+<tr class="hl"><td>Total per month</td><td>about $105</td><td>about $935</td></tr>
+<tr><td>Per 1,000 requests</td><td>$1.05</td><td>$0.047</td></tr>
+</table>
+<p class="note">Instances kept running are priced with instance-based billing ($0.000018 per vCPU-second, $0.000002 per GiB-second, 2,628,000 seconds a month). The peak column is an upper estimate: the instances kept running also answer part of the traffic that is priced again under "pay per use". Logging and monitoring are not priced. Prices change; the sources are the public pricing pages of Cloud Run, Memorystore, Cloud Load Balancing, Pub/Sub and Firestore.</p>
+<p>At low traffic the bill is almost all fixed cost, and three Team customers cover it. At peak the cost per request falls by a factor of more than twenty.</p>
+
+
+<h2>8. Business plan</h2>
+<h3>Customer and problem</h3>
+<p>Translation teams correct machine translation under time pressure. Figurative compounds translated word for word are fluent, wrong, and easy to miss. A team has no tool that points to them. The buyer is the localization manager, who pays for anything that lowers the number of errors found after delivery.</p>
+<h3>Product and the role of the model</h3>
+<p>LiteralLens reads the source text before translation and flags compounds whose modifier or head scores below a threshold. The model from our SemEval system is the scorer (step 3 in section 2). Everything else in the product exists to bring text to the model and to turn its scores into a short list a reviewer can act on. The model was trained on English noun compounds, so the first product is for English source text.</p>
+<h3>Market and competitors</h3>
+<table>
+<tr><th style="width:27%">Alternative</th><th>What it does</th><th>Why a team would still buy LiteralLens</th></tr>
+<tr><td>Quality checks inside translation tools and stand-alone checkers</td><td>Terminology, numbers, tags, consistency, spelling</td><td>They do not look at meaning. LiteralLens adds a check they do not have and plugs into the same step.</td></tr>
+<tr><td>Machine-translation quality estimation</td><td>One quality score for a translated sentence</td><td>It runs after translation and does not say what is wrong. LiteralLens runs before translation and names the compound.</td></tr>
+<tr><td>A general large language model with a prompt</td><td>Can be asked to list idioms in a text</td><td>Costs more per sentence, answers differ from run to run, and many customers may not send unpublished text to a third-party model. Our model is small, gives the same score every time and can run inside the customer's own cloud.</td></tr>
+<tr><td>Hand-made idiom lists</td><td>Flag every occurrence of a listed phrase</td><td>They ignore the sentence, so a literal use is flagged too. Scores in context are the point of our model.</td></tr>
+</table>
+<p>We do not quote a market size, because we have no source for one that we checked. The plan below needs only a small number of paying teams to cover its costs.</p>
+<h3>Pricing</h3>
+<table>
+<tr><th style="width:16%">Plan</th><th style="width:22%">Price per month</th><th>Included</th></tr>
+<tr><td>Free</td><td>0</td><td>2,000 sentences, API only, for trials</td></tr>
+<tr><td>Team</td><td>49 USD</td><td>250,000 sentences, plug-in, document jobs; 0.25 USD for each further 1,000 sentences</td></tr>
+<tr><td>Business</td><td>299 USD</td><td>2.5 million sentences, service-level agreement, own thresholds per project</td></tr>
+<tr><td>Enterprise</td><td>By contract</td><td>Deployment inside the customer's cloud account, so that text never leaves it</td></tr>
+</table>
+
+<h3>Cost against price</h3>
+<p>One request is one compound in one sentence. The measured cloud cost of a model answer is $0.014 per 1,000 requests. The Team plan sells 1,000 sentences for $0.20 inside its quota (49 / 250) and $0.25 above it, so computing takes about 6 to 7% of the price. The fixed costs matter more than the computing: about $105 a month at launch, which three Team customers ($147) cover. At 20 million sentences a month the infrastructure costs about $935, while the same volume sold as eight Business plans brings $2,392 and sold as eighty Team plans brings $3,920.</p>
+<p>The load test supports this plan in a simple way. One Team customer with 250,000 sentences a month sends on average one request every ten seconds. The tested 184 requests per second are far more than the first hundred customers would need, and the system reached that rate by adding instances without any change from us.</p>
+
+<h3>Risks we already know</h3>
+<ul>
+<li><b>Accuracy.</b> In cross-validation the system reaches a Spearman correlation of about 0.62 to 0.64 with human ratings. It ranks compounds well (0.77 to 0.81 between compounds) but separates different uses of the same compound poorly (0.16 to 0.19 within a compound). The product is therefore sold as a tool that orders sentences for a reviewer, and never changes a translation by itself.</li>
+<li><b>Training data.</b> The SemEval data may be used for non-commercial research only. A real company could not sell a model trained on it. It would have to collect its own ratings, which we would budget before launch.</li>
+<li><b>Coverage.</b> Only English noun compounds are supported. Verbs with particles and other languages are part of the same shared task and are the natural next step.</li>
+</ul>
+
+<h2>9. Running the demo and shutting down</h2>
+<pre># 1. Open https://literallens.vercel.app and score "night owl" in two different sentences.
+# 2. Failure test: switch the model off, ask again, switch it on (the token is in deploy/.env.local).
+curl -X POST https://literallens.vercel.app/api/admin/model -H "content-type: application/json" \
+     -H "x-admin-token: $ADMIN_TOKEN" -d '{"enabled": false, "minutes": 5}'
+curl https://literallens.vercel.app/api/health        # "model": "switched_off"
+curl -X POST https://literallens.vercel.app/api/admin/model -H "content-type: application/json" \
+     -H "x-admin-token: $ADMIN_TOKEN" -d '{"enabled": true}'</pre>
+<p>The deployment runs on Vercel's free plan, so there is no bill to watch; in the production design, budget alerts do that job. We tested only our own deployment. After the discussion the project is deleted in the Vercel dashboard (Project, Settings, Delete Project) and the model repository on Hugging Face can be made private.</p>
+
+<h3>Files</h3>
+<table>
+<tr><th style="width:42%">File in the repository</th><th>Content</th></tr>
+<tr><td><code>deploy/app.py</code>, <code>deploy/index.html</code></td><td>The service and the demo page</td></tr>
+<tr><td><code>deploy/export_onnx.py</code>, <code>deploy/build_fallback.py</code></td><td>Build the model file and the fallback table</td></tr>
+<tr><td><code>deploy/loadtest/locustfile.py</code>, <code>analyze.py</code></td><td>Load test and its summary</td></tr>
+<tr><td><code>deploy/loadtest/results/*.csv</code></td><td>Raw data: one line per request (time, users, source of the answer, latency, status, instance)</td></tr>
+<tr><td><code>deploy/loadtest/results/*.png</code>, <code>*_summary.csv</code></td><td>Graphs and tables used in this document</td></tr>
+</table>
+
+</body>
+</html>

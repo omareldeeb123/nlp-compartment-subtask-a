@@ -32,6 +32,7 @@ are skipped for the variance metric.
 ├── requirements.txt       libraries (no fixed versions)
 ├── requirements-lock.txt  exact versions of the last full check
 ├── data/                  en-nn-train.tsv, the training file (source and terms in data/README.md)
+├── deploy/                the model as a cloud service: API, fallback, load test, design document
 ├── scripts/run_all.sh     reproduces every reported number
 ├── src/
 │   ├── data.py            data loading and deterministic compound-level 5-fold split
@@ -221,6 +222,22 @@ python src/predict.py --file input.tsv --out predictions.tsv   # input needs col
 `src/predict.py` also provides a `Predictor` class (load the weights once, then call
 `predict([(compound, sentence), ...])`) that can be used inside a web service. The scores are in
 0..5 (0 = non-literal use, 5 = fully literal).
+
+### 5.7 Cloud service (bonus)
+
+The trained model runs as a public web service: https://literallens.vercel.app
+
+```bash
+curl -X POST https://literallens.vercel.app/api/predict -H 'content-type: application/json' \
+  -d '{"compound": "night owl", "sentence": "My brother is a night owl and never sleeps before three."}'
+```
+
+The service caches answers and falls back to a table of mean ratings when the model is off, slow
+or overloaded. In the load test it answered 500 concurrent users (184 requests per second) with no
+failed request. The code, the deployment steps and the load test are in
+[`deploy/README.md`](deploy/README.md); the system design, the failure test, the cost estimate and
+the business plan are in
+[`deploy/design/LiteralLens_design_document.pdf`](deploy/design/LiteralLens_design_document.pdf).
 
 ## 6. Results
 

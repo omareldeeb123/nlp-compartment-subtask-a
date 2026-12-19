@@ -3,7 +3,7 @@
   "functions": {
     "app.py": {
       "maxDuration": 30,
-      "excludeFiles": "{loadtest/**,design/**,*.md,export_onnx.py,build_fallback.py}"
+      "excludeFiles": "{loadtest/**,design/**,*.md,export_onnx.py,build_fallback.py,demo_switch.sh}"
     }
   }
 }

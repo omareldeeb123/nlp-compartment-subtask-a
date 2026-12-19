@@ -1,0 +1,2 @@
+users,requests,requests_per_s,p50_ms,p95_ms,p99_ms,error_%,model_%,cache_%,fallback_%,instances,model_server_ms,within_service_level
+500,6436,183.89,642,1036,1311,0.0,92.5,0.0,7.5,51,407,True

@@ -36,7 +36,7 @@ if args.mode == "steps":
     rows = []
     for step, part in steady.groupby("step"):
         seconds = args.step_seconds - args.skip
-        rows.append({"users": int(part["users"].max()), "requests": len(part),
+        rows.append({"users": int(part["users"].median()), "requests": len(part),
                      "requests_per_s": round(len(part) / seconds, 2),
                      "p50_ms": round(part["latency_ms"].quantile(0.5)),
                      "p95_ms": round(part["latency_ms"].quantile(0.95)),
