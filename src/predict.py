@@ -43,8 +43,8 @@ class Predictor:
         """pairs: list of (compound, sentence). Returns an array (n, 2) = [modifier, head], in 0..5."""
         rows = []
         for compound, sentence in pairs:
-            parts = re.split(r"[\s\-]+", compound.strip(), maxsplit=1)
-            if len(parts) != 2:
+            parts = re.split(r"[\s\-]+", compound.strip())
+            if len(parts) != 2 or not all(parts):
                 raise ValueError(f"expected a two-word compound, got {compound!r}")
             rows.append({"text": mark_compound(parts[0], parts[1], sentence, *MARKERS),
                          "alone": None, "compound": compound, "labels": [0.0, 0.0],

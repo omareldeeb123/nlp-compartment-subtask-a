@@ -97,9 +97,17 @@ class OnnxModel:
                 time.sleep(20)
 
     def predict(self, compound, sentence):
-        mod, head = re.split(r"[\s\-]+", compound, maxsplit=1)
-        encoding = self.tokenizer.encode(mark_compound(mod, head, sentence, *MARKERS), compound)
-        ids = encoding.ids
+        mod, head = re.split(r"[\s\-]+", compound)
+        text = mark_compound(mod, head, sentence, *MARKERS)
+        while True:
+            ids = self.tokenizer.encode(text, compound).ids
+            if self.end_id in ids:
+                break
+            # Rare: so many tokens before the compound that truncation removed it. Drop half of them.
+            left, rest = text.split(MARKERS[0], 1)
+            if not left:
+                raise ValueError("the marked compound does not fit into the model input")
+            text = left[len(left) // 2 + 1:] + MARKERS[0] + rest
         span = np.zeros(len(ids), dtype=np.int64)
         span[ids.index(self.start_id) + 1:ids.index(self.end_id)] = 1
         inputs = {"input_ids": np.array([ids], dtype=np.int64),
@@ -218,7 +226,8 @@ class Query(BaseModel):
 async def predict(query: Query):
     started = time.perf_counter()
     compound, sentence = query.compound.strip(), query.sentence.strip()
-    if len(re.split(r"[\s\-]+", compound, maxsplit=1)) != 2:
+    parts = re.split(r"[\s\-]+", compound)
+    if len(parts) != 2 or not all(parts):
         raise HTTPException(422, "compound must have two words, for example: flea market")
     key = (compound.lower(), sentence)
     reason = None
@@ -238,7 +247,6 @@ async def predict(query: Query):
     counts[source] += 1
     elapsed = round((time.perf_counter() - started) * 1000, 1)
     latencies.append(elapsed)
-    parts = re.split(r"[\s\-]+", compound, maxsplit=1)
     return {"compound": compound, "modifier": round(scores[0], 3), "head": round(scores[1], 3),
             "source": source, "degraded": source == "fallback", "reason": reason,
             "compound_found": find_compound(parts[0], parts[1], sentence) is not None,

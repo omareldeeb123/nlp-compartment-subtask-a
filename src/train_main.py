@@ -89,10 +89,23 @@ def make_collate(tokenizer, max_length, split):
     start_id, end_id = tokenizer.convert_tokens_to_ids(MARKERS)
 
     def encode(texts, pairs):
-        batch = tokenizer(texts, pairs, padding=True, truncation="only_first",
-                          max_length=max_length, return_tensors="pt")
+        texts = list(texts)
+        while True:
+            batch = tokenizer(texts, pairs, padding=True, truncation="only_first",
+                              max_length=max_length, return_tensors="pt")
+            token_ids = batch["input_ids"].tolist()
+            cut = [i for i, ids in enumerate(token_ids) if end_id not in ids]
+            if not cut:
+                break
+            # Rare: the text before the compound has so many tokens that truncation removed the
+            # compound. Drop half of that text and tokenize again (never happens in the training file).
+            for i in cut:
+                left, rest = texts[i].split(MARKERS[0], 1)
+                if not left:
+                    raise ValueError("the marked compound does not fit into max_length tokens")
+                texts[i] = left[len(left) // 2 + 1:] + MARKERS[0] + rest
         span_mask = torch.zeros_like(batch["input_ids"])
-        for i, ids in enumerate(batch["input_ids"].tolist()):
+        for i, ids in enumerate(token_ids):
             start, end = ids.index(start_id), ids.index(end_id)
             span_mask[i, start + 1:end] = 1
         return [batch["input_ids"], batch["attention_mask"], span_mask]
